@@ -4,6 +4,10 @@ on:
   push:
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,14 +17,22 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build crosstool-NG x86-64 toolchain
-        run: |
-          chmod +x scripts/build-toolchain.sh
-          scripts/build-toolchain.sh
+        run: scripts/build-toolchain.sh
 
       - name: Upload toolchain artifact
         uses: actions/upload-artifact@v4
         with:
           name: x86_64-silvermont-gcc14.3.0
           path: dist/toolchain.tar.gz
+          compression-level: 0
           retention-days: 90
           if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: .ctng-build/crosstool-ng/build.log
+          retention-days: 7
+          if-no-files-found: ignore
