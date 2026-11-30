@@ -3,14 +3,9 @@
 # Build an x86-64 glibc cross toolchain with crosstool-NG 1.27.0.
 #
 # The crosstool-NG sample x86_64-unknown-linux-gnu is the base, with the
-# overrides from ctng.config.fragment applied on top. gcc, glibc and binutils
-# are the versions crosstool-NG 1.27.0 bundles. EXPECT below lists what the
+# overrides from ctng.config.fragment applied on top. The component versions
+# are the ones crosstool-NG 1.27.0 bundles; EXPECT below lists what the
 # configuration has to resolve to, and the build stops if it does not.
-#
-# Linux headers: ct-ng takes release versions from the packages/linux/<version>/
-# directories that ./bootstrap scans, one per series, and 1.27.0 bundles 5.4.289
-# for the 5.4 series. To install exactly 5.4.255, that package directory is
-# renamed before bootstrap and the tarball is pre-seeded and verified here.
 #
 # crosstool-NG refuses to run as root: only apt-get uses sudo here.
 
@@ -19,18 +14,14 @@ set -euo pipefail
 CTNG_TAG="crosstool-ng-1.27.0"
 TARGET="x86_64-unknown-linux-gnu"
 ARCH="silvermont"
-
-LINUX_VERSION="5.4.255"
-LINUX_BUNDLED="5.4.289"     # the 5.4 release that ct-ng 1.27.0 bundles
-LINUX_SHA256="34d5ed902f47d90f27b9d5d6b8db0d3fa660834111f9452e166d920968a4a061"
-MIN_KERNEL="$LINUX_VERSION"
+MIN_KERNEL="5.4.255"
 
 # Values the final .config must contain.
 EXPECT=(
   'CT_GCC_VERSION="14.2.0"'
   'CT_GLIBC_VERSION="2.41"'
   'CT_BINUTILS_VERSION="2.43.1"'
-  "CT_LINUX_VERSION=\"$LINUX_VERSION\""
+  'CT_LINUX_VERSION="5.4.289"'
   "CT_GLIBC_MIN_KERNEL=\"$MIN_KERNEL\""
   "CT_ARCH_ARCH=\"$ARCH\""
 )
@@ -44,28 +35,22 @@ TC="$HOME/x-tools/$TARGET"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
-# fetch_verified <file> <digest> <url>...
-# Download <file> into $SEED_DIR, keeping it only if its digest matches.
-# <digest> is a sha256 or sha512 in hex, told apart by length. ct-ng uses
-# tarballs found there as-is, so the digest is checked here.
+# fetch_verified <file> <sha512> <url>...
+# Download <file> into $SEED_DIR, keeping it only if its sha512 matches.
+# ct-ng uses tarballs found there as-is, so the digest is checked here.
 fetch_verified() {
-  local file="$1" want="$2" alg url got
+  local file="$1" want="$2" url got
   shift 2
-  case "${#want}" in
-    64)  alg=sha256 ;;
-    128) alg=sha512 ;;
-    *)   die "unrecognised digest for $file" ;;
-  esac
   for url in "$@"; do
     echo "Fetching $file from $url"
     if wget -q --tries=3 --timeout=60 -O "$SEED_DIR/$file.part" "$url"; then
-      got="$("${alg}sum" "$SEED_DIR/$file.part" | cut -d' ' -f1)"
+      got="$(sha512sum "$SEED_DIR/$file.part" | cut -d' ' -f1)"
       if [ "$got" = "$want" ]; then
         mv "$SEED_DIR/$file.part" "$SEED_DIR/$file"
-        echo "$alg OK: $file"
+        echo "sha512 OK: $file"
         return 0
       fi
-      echo "WARN: $alg mismatch for $file from $url (got $got)" >&2
+      echo "WARN: sha512 mismatch for $file from $url (got $got)" >&2
     else
       echo "WARN: download failed: $url" >&2
     fi
@@ -102,28 +87,12 @@ echo "default compiler: $(gcc --version | head -n1)"
 echo "build compiler:   $(gcc-14 --version | head -n1)"
 echo "::endgroup::"
 
-echo "::group::Fetch crosstool-NG ($CTNG_TAG)"
+echo "::group::Fetch and build crosstool-NG ($CTNG_TAG)"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR" "$SEED_DIR"
 git -c advice.detachedHead=false clone --depth 1 -b "$CTNG_TAG" \
   https://github.com/crosstool-ng/crosstool-ng.git "$CTNG"
 cd "$CTNG"
-echo "::endgroup::"
-
-echo "::group::Prepare the Linux $LINUX_VERSION headers package"
-linux_tarball="linux-$LINUX_VERSION.tar.xz"
-[ -d "packages/linux/$LINUX_BUNDLED" ] || die "packages/linux/$LINUX_BUNDLED not found"
-[ ! -e "packages/linux/$LINUX_VERSION" ] || die "packages/linux/$LINUX_VERSION already exists"
-ls "packages/linux/$LINUX_BUNDLED"
-mv "packages/linux/$LINUX_BUNDLED" "packages/linux/$LINUX_VERSION"
-echo "sha256 $linux_tarball $LINUX_SHA256" > "packages/linux/$LINUX_VERSION/chksum"
-fetch_verified "$linux_tarball" "$LINUX_SHA256" \
-  "https://cdn.kernel.org/pub/linux/kernel/v5.x/$linux_tarball" \
-  "https://mirrors.edge.kernel.org/pub/linux/kernel/v5.x/$linux_tarball" \
-  || die "could not obtain a verified $linux_tarball"
-echo "::endgroup::"
-
-echo "::group::Bootstrap and build crosstool-NG"
 ./bootstrap
 ./configure --enable-local
 make

@@ -12,7 +12,7 @@ result as a workflow artifact.
 | gcc           | 14.2.0 (C and C++) |
 | binutils      | 2.43.1 |
 | glibc         | 2.41, minimum kernel 5.4.255 |
-| Linux headers | 5.4.255 |
+| Linux headers | 5.4.289 |
 | Arch          | `silvermont` (`CT_ARCH_ARCH`, i.e. gcc `--with-arch=silvermont`) |
 
 gcc, glibc and binutils are the versions crosstool-NG 1.27.0 selects by
@@ -21,13 +21,9 @@ with the overrides in [`ctng.config.fragment`](ctng.config.fragment):
 
 - Code is generated for Silvermont. That is also the compiler's default
   `-march`, so libgcc, glibc and the startup objects are built for it.
-- Linux 5.4.255 headers, and glibc configured with
+- Linux 5.4 series headers, and glibc configured with
   `--enable-kernel=5.4.255`. Programs linked with the toolchain carry that
-  version in their `.note.ABI-tag`. crosstool-NG 1.27.0 bundles 5.4.289 for the
-  5.4 series and takes release versions from its `packages/linux/<version>/`
-  directories, so the script renames that directory to `5.4.255` before
-  `./bootstrap` and pre-seeds the tarball, verified against the kernel.org
-  sha256.
+  version in their `.note.ABI-tag`.
 - The toolchain is compiled with `gcc-14`/`g++-14` (`CT_BUILD_SUFFIX="-14"`).
   crosstool-NG 1.27.0 predates GCC 15, and GCC 15's C23 default breaks the
   configure checks of some bundled host libraries.
@@ -43,8 +39,8 @@ and [`.github/workflows/build.yml`](.github/workflows/build.yml) runs it in one
 job on `ubuntu-latest`:
 
 1. Install the build dependencies with `apt-get`.
-2. Clone crosstool-NG 1.27.0, prepare its Linux 5.4.255 package, then
-   `./bootstrap && ./configure --enable-local && make`.
+2. Clone crosstool-NG 1.27.0, then `./bootstrap && ./configure --enable-local
+   && make`.
 3. Load the sample, apply the fragment, run `./ct-ng olddefconfig`, and check
    that every override and the expected component versions took effect.
 4. `./ct-ng build`.
