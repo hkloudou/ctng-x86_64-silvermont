@@ -92,6 +92,19 @@ first_line() {
   echo "${out%%$'\n'*}"
 }
 
+# note_value <readelf -n output> <property>: the value of a GNU property.
+# "<empty>" if the property is there with no bit set, "<absent>" if the
+# output has no such property.
+note_value() {
+  local v
+  if ! grep -q -- "$2:" <<<"$1"; then
+    echo "<absent>"
+    return
+  fi
+  v="$(sed -n "s/^.*$2: *//p" <<<"$1" | sed '/^$/d' | paste -sd';' -)"
+  echo "${v:-<empty>}"
+}
+
 # yes_no <text> <word>: YES if <word> occurs in <text>, else NO.
 yes_no() {
   if grep -qw -- "$2" <<<"$1"; then echo YES; else echo NO; fi
@@ -241,22 +254,43 @@ file "$tmpd/a.out"
 echo "--- readelf -n a.out"
 notes="$("$READELF" -n "$tmpd/a.out")"
 echo "$notes"
-abi_tag="$(sed -n '/^ *OS: Linux, ABI: /{s///p;q}' <<<"$notes")"
-isa_used="$(sed -n 's/^.*x86 ISA used: //p' <<<"$notes" | paste -sd';' -)"
-feature_used="$(sed -n 's/^.*x86 feature used: //p' <<<"$notes" | paste -sd';' -)"
+abi_tag="$(sed -n '/^ *OS: Linux, ABI: /{s///p;q;}' <<<"$notes")"
+isa_used="$(note_value "$notes" "x86 ISA used")"
+feature_used="$(note_value "$notes" "x86 feature used")"
 echo "--- objdump -d a.out | grep -A25 register_tm_clones"
 disasm="$("$OBJDUMP" -d "$tmpd/a.out")"
 grep -A25 register_tm_clones <<<"$disasm" || true
 # The grep above also matches deregister_tm_clones, so decide on the body of
 # register_tm_clones alone.
 body="$(awk '/^[0-9a-f]+ <register_tm_clones>:$/{f=1} f&&/^$/{exit} f' <<<"$disasm")"
-rm -rf "$tmpd"
 [ -n "$body" ] || die "register_tm_clones not found in the test program"
 if grep -Eq '[[:space:]]idiv[bwlq]?([[:space:]]|$)' <<<"$body"; then
   idiv="YES"
 else
   idiv="NO"
 fi
+echo "::endgroup::"
+
+echo "::group::Sanity check: program using MOVBE and SSE4.1"
+# The assembler records the ISA level of the instructions it assembles, so
+# the "x86 ISA used" property depends on the code of a program. This one makes
+# the compiler use MOVBE (x86-64-v3) and PINSRQ (SSE4.1, x86-64-v2), which
+# -march=silvermont both allows.
+printf '%s\n' \
+  'typedef long long v2di __attribute__ ((vector_size (16)));' \
+  'unsigned int load_be (const unsigned int *p) { return __builtin_bswap32 (*p); }' \
+  'v2di set_high (v2di v, long long x) { v[1] = x; return v; }' \
+  'int main (void) { return 0; }' > "$tmpd/p.c"
+"$GCC" -O2 -fPIE -pie "$tmpd/p.c" -o "$tmpd/p.out"
+probe_disasm="$("$OBJDUMP" -d "$tmpd/p.out")"
+grep -E '[[:space:]](movbe|pinsrq)[[:space:]]' <<<"$probe_disasm" || true
+probe_insns="movbe $(yes_no "$probe_disasm" movbe), pinsrq $(yes_no "$probe_disasm" pinsrq)"
+echo "--- readelf -n p.out"
+probe_notes="$("$READELF" -n "$tmpd/p.out")"
+echo "$probe_notes"
+probe_isa="$(note_value "$probe_notes" "x86 ISA used")"
+probe_feature="$(note_value "$probe_notes" "x86 feature used")"
+rm -rf "$tmpd"
 echo "::endgroup::"
 
 echo "::group::Sanity check: startup objects (readelf -n)"
@@ -271,8 +305,8 @@ for o in crt1.o Scrt1.o crti.o crtn.o \
   echo "--- $f"
   crt_notes="$("$READELF" -n "$f" 2>&1 || true)"
   echo "$crt_notes"
-  used="$(sed -n 's/^.*x86 ISA used: //p' <<<"$crt_notes" | paste -sd';' -)"
-  crt_summary+="    $o: x86 ISA used: ${used:-<no note>}"$'\n'
+  crt_summary+="    $o: x86 ISA used: $(note_value "$crt_notes" "x86 ISA used")"
+  crt_summary+=" | x86 feature used: $(note_value "$crt_notes" "x86 feature used")"$'\n'
 done
 echo "::endgroup::"
 
@@ -280,19 +314,26 @@ echo "RESULT: gcc: $gcc_line"
 echo "RESULT: default -march: $march"
 echo "RESULT: .note.ABI-tag of the test program: Linux $abi_tag"
 echo "RESULT: .note.gnu.property of the test program:"
-echo "    x86 ISA used:     ${isa_used:-<no note>}"
-echo "    x86 feature used: ${feature_used:-<no note>}"
+echo "    x86 ISA used:     $isa_used"
+echo "    x86 feature used: $feature_used"
 echo "    x86-64-v2 in ISA used: $(yes_no "$isa_used" x86-64-v2)"
 echo "    x86-64-v3 in ISA used: $(yes_no "$isa_used" x86-64-v3)"
 echo "    XMM in feature used:   $(yes_no "$feature_used" XMM)"
-echo "RESULT: x86 ISA used, per startup object:"
+echo "RESULT: .note.gnu.property of a program using MOVBE and SSE4.1:"
+echo "    instructions found: $probe_insns"
+echo "    x86 ISA used:     $probe_isa"
+echo "    x86 feature used: $probe_feature"
+echo "    x86-64-v2 in ISA used: $(yes_no "$probe_isa" x86-64-v2)"
+echo "    x86-64-v3 in ISA used: $(yes_no "$probe_isa" x86-64-v3)"
+echo "    XMM in feature used:   $(yes_no "$probe_feature" XMM)"
+echo "RESULT: properties of each startup object:"
 printf '%s' "$crt_summary"
 echo "RESULT: register_tm_clones body:"
 sed 's/^/    /' <<<"$body"
 echo "RESULT: idiv instruction in register_tm_clones: $idiv"
 echo "::notice title=gcc::$gcc_line (default -march=$march)"
 echo "::notice title=ABI tag::Linux $abi_tag"
-echo "::notice title=x86 ISA used::${isa_used:-none}"
+echo "::notice title=x86 ISA used::test program: $isa_used; with MOVBE and SSE4.1: $probe_isa"
 echo "::notice title=register_tm_clones::idiv instruction present: $idiv"
 [ "$gcc_version" = "$GCC_VERSION" ] || die "gcc is '$gcc_version', expected '$GCC_VERSION'"
 [ "$march" = "$ARCH" ] || die "default -march is '$march', expected '$ARCH'"

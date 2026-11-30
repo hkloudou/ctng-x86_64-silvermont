@@ -73,7 +73,10 @@ as `RESULT:` lines:
 - the `.note.ABI-tag` of the test program (`readelf -n`);
 - the `x86 ISA used` and `x86 feature used` properties of the test program,
   and whether they include `x86-64-v2`, `x86-64-v3` and `XMM`;
-- the `x86 ISA used` property of each startup object (`crt1.o`, `crti.o`,
+- the same properties for a second program whose code uses MOVBE and SSE4.1.
+  The assembler derives them from the instructions it assembles, so they
+  depend on a program's code and not only on the startup objects;
+- the same properties of each startup object (`crt1.o`, `crti.o`,
   `crtbeginS.o`, ...);
 - the disassembly of `register_tm_clones` and whether it contains an `idiv`
   instruction.
