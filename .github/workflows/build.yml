@@ -1,0 +1,26 @@
+name: build-toolchain
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build crosstool-NG x86-64 toolchain
+        run: |
+          chmod +x scripts/build-toolchain.sh
+          scripts/build-toolchain.sh
+
+      - name: Upload toolchain artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86_64-silvermont-gcc14.3.0
+          path: dist/toolchain.tar.gz
+          retention-days: 90
+          if-no-files-found: error
