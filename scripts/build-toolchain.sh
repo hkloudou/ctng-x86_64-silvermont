@@ -3,26 +3,40 @@
 # Build an x86-64 glibc cross toolchain with crosstool-NG 1.27.0.
 #
 # The crosstool-NG sample x86_64-unknown-linux-gnu is the base, with the
-# overrides from ctng.config.fragment applied on top. The component versions
-# are the ones crosstool-NG 1.27.0 bundles; EXPECT below lists what the
-# configuration has to resolve to, and the build stops if it does not.
+# overrides from ctng.config.fragment applied on top. glibc, binutils and the
+# Linux headers are versions that crosstool-NG 1.27.0 bundles. EXPECT below
+# lists what the configuration has to resolve to, and the build stops if it
+# does not.
+#
+# gcc 14.3.0 is newer than crosstool-NG 1.27.0, which bundles 14.2.0. Its
+# package directory (patches and digests) is taken unmodified from a later
+# crosstool-NG commit and replaces the bundled one: ./bootstrap reads release
+# versions from packages/gcc/<version>/ and accepts one per major series.
 #
 # crosstool-NG refuses to run as root: only apt-get uses sudo here.
 
 set -euo pipefail
 
-CTNG_TAG="crosstool-ng-1.27.0"
+CTNG_VERSION="1.27.0"
+CTNG_TAG="crosstool-ng-$CTNG_VERSION"
 TARGET="x86_64-unknown-linux-gnu"
 ARCH="silvermont"
-MIN_KERNEL="5.4.255"
+
+GCC_VERSION="14.3.0"
+GCC_BUNDLED="14.2.0"
+# crosstool-NG commit whose packages/gcc/14.3.0 is used.
+GCC_PKG_COMMIT="d04b73234f716e0d473aa059cf4c812d18703ac6"
+
+# glibc's minimum kernel follows the kernel headers. Their version code caps
+# the last component at 255, so the 5.4.289 headers give 5.4.255.
+ABI_TAG="5.4.255"
 
 # Values the final .config must contain.
 EXPECT=(
-  'CT_GCC_VERSION="14.2.0"'
+  "CT_GCC_VERSION=\"$GCC_VERSION\""
   'CT_GLIBC_VERSION="2.41"'
   'CT_BINUTILS_VERSION="2.43.1"'
   'CT_LINUX_VERSION="5.4.289"'
-  "CT_GLIBC_MIN_KERNEL=\"$MIN_KERNEL\""
   "CT_ARCH_ARCH=\"$ARCH\""
 )
 
@@ -69,6 +83,11 @@ fragment_symbol() {
   echo "${line%% *}"
 }
 
+# yes_no <text> <word>: YES if <word> occurs in <text>, else NO.
+yes_no() {
+  if grep -qw -- "$2" <<<"$1"; then echo YES; else echo NO; fi
+}
+
 echo "::group::Environment"
 [ "$(id -u)" != "0" ] || die "crosstool-NG refuses to run as root (uid=0)."
 echo "user=$(id -un) uid=$(id -u) cores=$(nproc)"
@@ -87,16 +106,36 @@ echo "default compiler: $(gcc --version | head -n1)"
 echo "build compiler:   $(gcc-14 --version | head -n1)"
 echo "::endgroup::"
 
-echo "::group::Fetch and build crosstool-NG ($CTNG_TAG)"
+echo "::group::Fetch crosstool-NG ($CTNG_TAG)"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR" "$SEED_DIR"
 git -c advice.detachedHead=false clone --depth 1 -b "$CTNG_TAG" \
   https://github.com/crosstool-ng/crosstool-ng.git "$CTNG"
 cd "$CTNG"
+# With the tree changed below, a version taken from git would read
+# "1.27.0_dirty", and that string goes into the gcc and glibc version
+# banners. A .tarball-version file, as in a release tarball, keeps it clean.
+echo "$CTNG_VERSION" > .tarball-version
+echo "::endgroup::"
+
+echo "::group::Install the gcc $GCC_VERSION package"
+[ -d "packages/gcc/$GCC_BUNDLED" ] || die "packages/gcc/$GCC_BUNDLED not found"
+[ ! -e "packages/gcc/$GCC_VERSION" ] || die "packages/gcc/$GCC_VERSION already exists"
+git fetch -q --depth 1 origin "$GCC_PKG_COMMIT"
+rm -rf "packages/gcc/$GCC_BUNDLED"
+git archive FETCH_HEAD "packages/gcc/$GCC_VERSION" | tar -x
+echo "packages/gcc/$GCC_VERSION from crosstool-NG $GCC_PKG_COMMIT:"
+ls "packages/gcc/$GCC_VERSION"
+echo "::endgroup::"
+
+echo "::group::Bootstrap and build crosstool-NG"
 ./bootstrap
 ./configure --enable-local
 make
-./ct-ng version
+ctng_banner="$(./ct-ng version | head -n1)"
+echo "$ctng_banner"
+[ "$ctng_banner" = "This is crosstool-NG version $CTNG_VERSION" ] ||
+  die "unexpected crosstool-NG version string: $ctng_banner"
 echo "::endgroup::"
 
 echo "::group::Configure ($TARGET sample + overrides)"
@@ -190,8 +229,11 @@ printf 'int main(void){return 0;}\n' > "$tmpd/t.c"
 "$GCC" -O2 -fPIE -pie "$tmpd/t.c" -o "$tmpd/a.out"
 file "$tmpd/a.out"
 echo "--- readelf -n a.out"
-"$READELF" -n "$tmpd/a.out"
-abi_tag="$("$READELF" -n "$tmpd/a.out" | sed -n 's/^ *OS: Linux, ABI: //p' | head -n1)"
+notes="$("$READELF" -n "$tmpd/a.out")"
+echo "$notes"
+abi_tag="$(sed -n 's/^ *OS: Linux, ABI: //p' <<<"$notes" | head -n1)"
+isa_used="$(sed -n 's/^.*x86 ISA used: //p' <<<"$notes" | paste -sd';' -)"
+feature_used="$(sed -n 's/^.*x86 feature used: //p' <<<"$notes" | paste -sd';' -)"
 echo "--- objdump -d a.out | grep -A25 register_tm_clones"
 "$OBJDUMP" -d "$tmpd/a.out" | grep -A25 register_tm_clones || true
 # The grep above also matches deregister_tm_clones, so decide on the body of
@@ -217,9 +259,9 @@ for o in crt1.o Scrt1.o crti.o crtn.o \
     continue
   fi
   echo "--- $f"
-  notes="$("$READELF" -n "$f" 2>&1 || true)"
-  echo "$notes"
-  used="$(sed -n 's/^.*x86 ISA used: //p' <<<"$notes" | paste -sd';' -)"
+  crt_notes="$("$READELF" -n "$f" 2>&1 || true)"
+  echo "$crt_notes"
+  used="$(sed -n 's/^.*x86 ISA used: //p' <<<"$crt_notes" | paste -sd';' -)"
   crt_summary+="    $o: x86 ISA used: ${used:-<no note>}"$'\n'
 done
 echo "::endgroup::"
@@ -227,6 +269,12 @@ echo "::endgroup::"
 echo "RESULT: gcc: $gcc_line"
 echo "RESULT: default -march: $march"
 echo "RESULT: .note.ABI-tag of the test program: Linux $abi_tag"
+echo "RESULT: .note.gnu.property of the test program:"
+echo "    x86 ISA used:     ${isa_used:-<no note>}"
+echo "    x86 feature used: ${feature_used:-<no note>}"
+echo "    x86-64-v2 in ISA used: $(yes_no "$isa_used" x86-64-v2)"
+echo "    x86-64-v3 in ISA used: $(yes_no "$isa_used" x86-64-v3)"
+echo "    XMM in feature used:   $(yes_no "$feature_used" XMM)"
 echo "RESULT: x86 ISA used, per startup object:"
 printf '%s' "$crt_summary"
 echo "RESULT: register_tm_clones body:"
@@ -234,9 +282,11 @@ sed 's/^/    /' <<<"$body"
 echo "RESULT: idiv instruction in register_tm_clones: $idiv"
 echo "::notice title=gcc::$gcc_line (default -march=$march)"
 echo "::notice title=ABI tag::Linux $abi_tag"
+echo "::notice title=x86 ISA used::${isa_used:-none}"
 echo "::notice title=register_tm_clones::idiv instruction present: $idiv"
+[ "$gcc_version" = "$GCC_VERSION" ] || die "gcc is '$gcc_version', expected '$GCC_VERSION'"
 [ "$march" = "$ARCH" ] || die "default -march is '$march', expected '$ARCH'"
-[ "$abi_tag" = "$MIN_KERNEL" ] || die "ABI tag is '$abi_tag', expected '$MIN_KERNEL'"
+[ "$abi_tag" = "$ABI_TAG" ] || die "ABI tag is '$abi_tag', expected '$ABI_TAG'"
 
 echo "::group::Package"
 mkdir -p "$WORK/dist"
