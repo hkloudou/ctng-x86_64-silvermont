@@ -85,10 +85,15 @@ df -h "$WORK" "$HOME"
 echo "::endgroup::"
 
 echo "::group::Install build dependencies"
+# gcc-14/g++-14 are the compilers ct-ng runs on the build machine; see
+# CT_BUILD_SUFFIX in ctng.config.fragment.
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   build-essential bison flex texinfo help2man gawk libtool-bin automake \
-  libncurses-dev unzip rsync gperf python3 xz-utils bzip2 patch wget file
+  libncurses-dev unzip rsync gperf python3 xz-utils bzip2 patch wget file \
+  gcc-14 g++-14
+echo "default compiler: $(gcc --version | head -n1)"
+echo "build compiler:   $(gcc-14 --version | head -n1)"
 echo "::endgroup::"
 
 echo "::group::Fetch crosstool-NG ($CTNG_TAG)"

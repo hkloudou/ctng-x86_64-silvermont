@@ -18,6 +18,15 @@ CT_PARALLEL_JOBS=0
 # Keep the C++ front end.
 CT_CC_LANG_CXX=y
 
+# Compile the toolchain itself with gcc-14/g++-14 from the build machine.
+# crosstool-NG 1.27.0 predates GCC 15, whose C23 default breaks the configure
+# checks of some bundled host libraries (gmp 6.3.0, for one).
+CT_BUILD_SUFFIX="-14"
+
+# Do not link the cross gdb against the build machine's libpython. The
+# toolchain is meant to be unpacked and run on other machines.
+# CT_GDB_CROSS_PYTHON is not set
+
 # The progress spinner floods a non-interactive log.
 # CT_LOG_PROGRESS_BAR is not set
 

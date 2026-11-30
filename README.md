@@ -15,7 +15,14 @@ result as a workflow artifact.
 | Arch      | `silvermont` (`CT_ARCH_ARCH`, i.e. gcc `--with-arch=silvermont`) |
 
 Everything else comes from crosstool-NG's `x86_64-unknown-linux-gnu` sample.
-The overrides are in [`ctng.config.fragment`](ctng.config.fragment).
+The overrides are in [`ctng.config.fragment`](ctng.config.fragment). Besides
+the versions above they make two choices for the build machine:
+
+- The toolchain is compiled with `gcc-14`/`g++-14` (`CT_BUILD_SUFFIX="-14"`).
+  crosstool-NG 1.27.0 predates GCC 15, and GCC 15's C23 default breaks the
+  configure checks of some bundled host libraries.
+- The cross gdb is built without Python scripting, so that it does not depend
+  on the build machine's `libpython`.
 
 ## How it works
 
