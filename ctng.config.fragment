@@ -13,7 +13,9 @@
 # built for it too.
 CT_ARCH_ARCH="silvermont"
 
-# Linux 5.4 series kernel headers (5.4.289 in crosstool-NG 1.27.0).
+# Linux 5.4 series kernel headers. The build script turns ct-ng's bundled
+# 5.4.289 package into 5.4.255 before ./bootstrap, so this selector yields
+# CT_LINUX_VERSION="5.4.255".
 CT_LINUX_V_5_4=y
 
 # Oldest kernel that glibc supports (glibc's --enable-kernel). It is recorded
