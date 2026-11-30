@@ -222,6 +222,19 @@ else
 fi
 echo "::endgroup::"
 
+echo "::group::Download the sources (ct-ng source)"
+# A download fails now and then. Fetch everything first, retrying, so that
+# the build itself finds the tarballs in ct-ng's local storage.
+for attempt in 1 2 3; do
+  if ./ct-ng source; then
+    break
+  fi
+  [ "$attempt" -lt 3 ] || die "could not download the sources"
+  echo "Download attempt $attempt failed; retrying in 30 seconds."
+  sleep 30
+done
+echo "::endgroup::"
+
 echo "::group::Build the toolchain (ct-ng build)"
 if ! ./ct-ng build; then
   echo "::endgroup::"
