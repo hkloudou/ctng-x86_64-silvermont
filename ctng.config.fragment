@@ -4,13 +4,23 @@
 # x86_64-unknown-linux-gnu sample, runs ./ct-ng olddefconfig, and then checks
 # that every entry took effect. Entries are "CT_X=value" lines or kconfig's
 # "# CT_X is not set" form; anything else is a comment.
+#
+# gcc, glibc and binutils stay at the versions crosstool-NG 1.27.0 selects by
+# default (14.2.0, 2.41 and 2.43.1).
 
-# gcc 14 series. The build script turns ct-ng's bundled 14.2.0 package into
-# 14.3.0 before ./bootstrap, so this selector yields CT_GCC_VERSION="14.3.0".
-CT_GCC_V_14=y
-
-# Generate code for the Silvermont microarchitecture.
+# Generate code for the Silvermont microarchitecture. This also becomes the
+# compiler's default -march, so libgcc, glibc and the startup objects are
+# built for it too.
 CT_ARCH_ARCH="silvermont"
+
+# Linux 5.4 series kernel headers (5.4.289 in crosstool-NG 1.27.0).
+CT_LINUX_V_5_4=y
+
+# Oldest kernel that glibc supports (glibc's --enable-kernel). It is recorded
+# in the .note.ABI-tag of every program linked with the toolchain.
+# CT_GLIBC_KERNEL_VERSION_NONE is not set
+CT_GLIBC_KERNEL_VERSION_CHOSEN=y
+CT_GLIBC_MIN_KERNEL_VERSION="5.4.255"
 
 # Use all available cores.
 CT_PARALLEL_JOBS=0
@@ -34,7 +44,3 @@ CT_BINUTILS_EXTRA_CONFIG_ARRAY="--disable-gprofng"
 
 # The progress spinner floods a non-interactive log.
 # CT_LOG_PROGRESS_BAR is not set
-
-# Sample defaults that the build script verifies but does not set:
-#   CT_GLIBC_VERSION="2.41"
-#   CT_BINUTILS_VERSION="2.43.1"

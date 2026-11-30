@@ -2,17 +2,10 @@
 #
 # Build an x86-64 glibc cross toolchain with crosstool-NG 1.27.0.
 #
-#   target    x86_64-unknown-linux-gnu, tuned for silvermont
-#   gcc       14.3.0   (ct-ng 1.27.0 ships 14.2.0, see below)
-#   binutils  2.43.1   (ct-ng 1.27.0 default)
-#   glibc     2.41     (ct-ng 1.27.0 default)
-#
-# gcc 14.3.0: ct-ng 1.27.0 has no "custom version" string for gcc. Release
-# versions come from the packages/gcc/<version>/ directories that ./bootstrap
-# scans, and only one version per major series may exist. So before bootstrap
-# the bundled 14.2.0 package directory is renamed to 14.3.0, its digest is
-# replaced, and the patches that do not belong on 14.3.0 are removed. The
-# remaining patches are then test-applied to a pristine 14.3.0 tree.
+# The crosstool-NG sample x86_64-unknown-linux-gnu is the base, with the
+# overrides from ctng.config.fragment applied on top. The component versions
+# are the ones crosstool-NG 1.27.0 bundles; EXPECT below lists what the
+# configuration has to resolve to, and the build stops if it does not.
 #
 # crosstool-NG refuses to run as root: only apt-get uses sudo here.
 
@@ -20,20 +13,18 @@ set -euo pipefail
 
 CTNG_TAG="crosstool-ng-1.27.0"
 TARGET="x86_64-unknown-linux-gnu"
+ARCH="silvermont"
+MIN_KERNEL="5.4.255"
 
-GCC_VERSION="14.3.0"
-GCC_BASE_VERSION="14.2.0"   # bundled package the 14.3.0 one is derived from
-GCC_SHA512="cb4e3259640721bbd275c723fe4df53d12f9b1673afb3db274c22c6aa457865dccf2d6ea20b4fd4c591f6152e6d4b87516c402015900f06ce9d43af66d3b7a93"
-# Patches of the 14.2.0 set that are dropped for 14.3.0 (by number):
-#   0007        newlib/picolibc as default C library; unused by a glibc build
-#   0011-0016   backport series for PR115464. 0011, 0013 and 0014 are part of
-#               14.3.0 itself. 0012, 0015 and 0016 are follow-ups that the
-#               gcc 14 branch never took (0016 only reverts a piece of 0015),
-#               so they go as a group, as in crosstool-NG's own 14.3.0 package.
-GCC_DROP_PATCHES="0007 0011 0012 0013 0014 0015 0016"
-
-GLIBC_VERSION="2.41"
-BINUTILS_VERSION="2.43.1"
+# Values the final .config must contain.
+EXPECT=(
+  'CT_GCC_VERSION="14.2.0"'
+  'CT_GLIBC_VERSION="2.41"'
+  'CT_BINUTILS_VERSION="2.43.1"'
+  'CT_LINUX_VERSION="5.4.289"'
+  "CT_GLIBC_MIN_KERNEL=\"$MIN_KERNEL\""
+  "CT_ARCH_ARCH=\"$ARCH\""
+)
 
 WORK="${GITHUB_WORKSPACE:-$PWD}"
 FRAGMENT="$WORK/ctng.config.fragment"
@@ -81,7 +72,7 @@ fragment_symbol() {
 echo "::group::Environment"
 [ "$(id -u)" != "0" ] || die "crosstool-NG refuses to run as root (uid=0)."
 echo "user=$(id -un) uid=$(id -u) cores=$(nproc)"
-df -h "$WORK" "$HOME"
+df -h "$WORK"
 echo "::endgroup::"
 
 echo "::group::Install build dependencies"
@@ -96,60 +87,12 @@ echo "default compiler: $(gcc --version | head -n1)"
 echo "build compiler:   $(gcc-14 --version | head -n1)"
 echo "::endgroup::"
 
-echo "::group::Fetch crosstool-NG ($CTNG_TAG)"
+echo "::group::Fetch and build crosstool-NG ($CTNG_TAG)"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR" "$SEED_DIR"
 git -c advice.detachedHead=false clone --depth 1 -b "$CTNG_TAG" \
   https://github.com/crosstool-ng/crosstool-ng.git "$CTNG"
 cd "$CTNG"
-echo "::endgroup::"
-
-echo "::group::Prepare the gcc $GCC_VERSION package"
-pkg="packages/gcc/$GCC_VERSION"
-[ -d "packages/gcc/$GCC_BASE_VERSION" ] || die "packages/gcc/$GCC_BASE_VERSION not found"
-[ ! -e "$pkg" ] || die "$pkg already exists"
-mv "packages/gcc/$GCC_BASE_VERSION" "$pkg"
-echo "sha512 gcc-$GCC_VERSION.tar.xz $GCC_SHA512" > "$pkg/chksum"
-for n in $GCC_DROP_PATCHES; do
-  set -- "$pkg/$n"-*.patch
-  [ -f "$1" ] || die "no patch numbered $n in $pkg"
-  echo "dropping ${1##*/}"
-  rm -f "$@"
-done
-echo "patches kept for gcc $GCC_VERSION:"
-ls "$pkg"/*.patch | sed 's|.*/|  |'
-echo "::endgroup::"
-
-echo "::group::Check that the kept patches apply to pristine gcc $GCC_VERSION"
-gcc_tarball="gcc-$GCC_VERSION.tar.xz"
-fetch_verified "$gcc_tarball" "$GCC_SHA512" \
-  "https://ftp.gnu.org/gnu/gcc/gcc-$GCC_VERSION/$gcc_tarball" \
-  "https://gcc.gnu.org/pub/gcc/releases/gcc-$GCC_VERSION/$gcc_tarball" \
-  "https://ftpmirror.gnu.org/gnu/gcc/gcc-$GCC_VERSION/$gcc_tarball" \
-  || die "could not obtain a verified $gcc_tarball"
-check_dir="$BUILD_DIR/patch-check"
-mkdir -p "$check_dir"
-tar -xf "$SEED_DIR/$gcc_tarball" -C "$check_dir"
-patch_fail=0
-for p in "$CTNG/$pkg"/*.patch; do
-  # Same invocation as ct-ng. Rejects and fuzz both count as failure; a
-  # fuzzy hunk can land a change that the tree already contains.
-  if out="$(cd "$check_dir/gcc-$GCC_VERSION" &&
-            patch --no-backup-if-mismatch -g0 -F1 -p1 -f -i "$p" 2>&1)" &&
-     ! grep -qi 'fuzz' <<<"$out"; then
-    echo "  ok    ${p##*/}"
-  else
-    echo "  FAIL  ${p##*/}"
-    sed 's/^/          /' <<<"$out"
-    patch_fail=1
-  fi
-done
-rm -rf "$check_dir"
-[ "$patch_fail" = "0" ] || die "gcc patches do not apply cleanly to $GCC_VERSION"
-echo "All kept gcc patches apply cleanly, in order."
-echo "::endgroup::"
-
-echo "::group::Bootstrap and build crosstool-NG"
 ./bootstrap
 ./configure --enable-local
 make
@@ -161,6 +104,13 @@ echo "::group::Configure ($TARGET sample + overrides)"
 cfg=.config
 while IFS= read -r line; do
   sym="$(fragment_symbol "$line")"
+  case "$sym" in
+    # A version selector: clear the other members of its choice first.
+    CT_*_V_[0-9]*)
+      choice="${sym%_V_[0-9]*}_V_"
+      sed -i "/^${choice}[0-9_]*=/d;/^# ${choice}[0-9_]* is not set\$/d" "$cfg"
+      ;;
+  esac
   sed -i "/^${sym}=/d;/^# ${sym} is not set\$/d" "$cfg"
   printf '%s\n' "$line" >> "$cfg"
 done < <(fragment_lines)
@@ -182,10 +132,7 @@ while IFS= read -r line; do
     cfg_fail=1
   fi
 done < <(fragment_lines)
-for want in \
-  "CT_GCC_VERSION=\"$GCC_VERSION\"" \
-  "CT_GLIBC_VERSION=\"$GLIBC_VERSION\"" \
-  "CT_BINUTILS_VERSION=\"$BINUTILS_VERSION\""; do
+for want in "${EXPECT[@]}"; do
   if grep -qxF -- "$want" "$cfg"; then
     echo "  ok    $want"
   else
@@ -193,8 +140,6 @@ for want in \
     cfg_fail=1
   fi
 done
-echo "--- grep -E 'CT_GCC_VERSION|CT_GCC_CUSTOM' .config"
-grep -E 'CT_GCC_VERSION|CT_GCC_CUSTOM' "$cfg" || true
 [ "$cfg_fail" = "0" ] || die "configuration did not take effect as requested"
 echo "::endgroup::"
 
@@ -226,15 +171,27 @@ if ! ./ct-ng build; then
 fi
 echo "::endgroup::"
 
-echo "::group::Sanity check"
 GCC="$TC/bin/$TARGET-gcc"
 OBJDUMP="$TC/bin/$TARGET-objdump"
+READELF="$TC/bin/$TARGET-readelf"
+
+echo "::group::Sanity check: compiler"
 "$GCC" --version
 "$GCC" -v 2>&1 | grep -E '^(Target|Configured with|gcc version)' || true
+gcc_line="$("$GCC" --version | head -n1)"
+gcc_version="$("$GCC" -dumpfullversion)"
+march="$("$GCC" -Q --help=target | awk '$1 ~ /^-march=/ {print $2; exit}')"
+echo "default -march: $march"
+echo "::endgroup::"
+
+echo "::group::Sanity check: test program"
 tmpd="$(mktemp -d)"
 printf 'int main(void){return 0;}\n' > "$tmpd/t.c"
 "$GCC" -O2 -fPIE -pie "$tmpd/t.c" -o "$tmpd/a.out"
 file "$tmpd/a.out"
+echo "--- readelf -n a.out"
+"$READELF" -n "$tmpd/a.out"
+abi_tag="$("$READELF" -n "$tmpd/a.out" | sed -n 's/^ *OS: Linux, ABI: //p' | head -n1)"
 echo "--- objdump -d a.out | grep -A25 register_tm_clones"
 "$OBJDUMP" -d "$tmpd/a.out" | grep -A25 register_tm_clones || true
 # The grep above also matches deregister_tm_clones, so decide on the body of
@@ -242,7 +199,7 @@ echo "--- objdump -d a.out | grep -A25 register_tm_clones"
 body="$("$OBJDUMP" -d "$tmpd/a.out" |
   awk '/^[0-9a-f]+ <register_tm_clones>:$/{f=1} f&&/^$/{exit} f')"
 rm -rf "$tmpd"
-[ -n "$body" ] || die "register_tm_clones not found in the test binary"
+[ -n "$body" ] || die "register_tm_clones not found in the test program"
 if grep -Eq '[[:space:]]idiv[bwlq]?([[:space:]]|$)' <<<"$body"; then
   idiv="YES"
 else
@@ -250,13 +207,36 @@ else
 fi
 echo "::endgroup::"
 
-gcc_line="$("$GCC" --version | head -n1)"
+echo "::group::Sanity check: startup objects (readelf -n)"
+crt_summary=""
+for o in crt1.o Scrt1.o crti.o crtn.o \
+         crtbegin.o crtbeginS.o crtbeginT.o crtend.o crtendS.o; do
+  f="$("$GCC" -print-file-name="$o")"
+  if [ ! -f "$f" ]; then
+    crt_summary+="    $o: not found"$'\n'
+    continue
+  fi
+  echo "--- $f"
+  notes="$("$READELF" -n "$f" 2>&1 || true)"
+  echo "$notes"
+  used="$(sed -n 's/^.*x86 ISA used: //p' <<<"$notes" | paste -sd';' -)"
+  crt_summary+="    $o: x86 ISA used: ${used:-<no note>}"$'\n'
+done
+echo "::endgroup::"
+
 echo "RESULT: gcc: $gcc_line"
+echo "RESULT: default -march: $march"
+echo "RESULT: .note.ABI-tag of the test program: Linux $abi_tag"
+echo "RESULT: x86 ISA used, per startup object:"
+printf '%s' "$crt_summary"
 echo "RESULT: register_tm_clones body:"
 sed 's/^/    /' <<<"$body"
 echo "RESULT: idiv instruction in register_tm_clones: $idiv"
-echo "::notice title=gcc::$gcc_line"
+echo "::notice title=gcc::$gcc_line (default -march=$march)"
+echo "::notice title=ABI tag::Linux $abi_tag"
 echo "::notice title=register_tm_clones::idiv instruction present: $idiv"
+[ "$march" = "$ARCH" ] || die "default -march is '$march', expected '$ARCH'"
+[ "$abi_tag" = "$MIN_KERNEL" ] || die "ABI tag is '$abi_tag', expected '$MIN_KERNEL'"
 
 echo "::group::Package"
 mkdir -p "$WORK/dist"
@@ -265,4 +245,7 @@ ls -l "$WORK/dist/toolchain.tar.gz"
 du -sh "$HOME/x-tools"
 echo "::endgroup::"
 
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "gcc_version=$gcc_version" >> "$GITHUB_OUTPUT"
+fi
 echo "Build complete."

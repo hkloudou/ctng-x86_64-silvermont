@@ -17,12 +17,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build crosstool-NG x86-64 toolchain
+        id: build
         run: scripts/build-toolchain.sh
 
       - name: Upload toolchain artifact
         uses: actions/upload-artifact@v4
         with:
-          name: x86_64-silvermont-gcc14.3.0
+          name: x86_64-silvermont-gcc${{ steps.build.outputs.gcc_version }}
           path: dist/toolchain.tar.gz
           compression-level: 0
           retention-days: 90
