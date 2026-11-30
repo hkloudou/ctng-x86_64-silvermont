@@ -83,6 +83,15 @@ fragment_symbol() {
   echo "${line%% *}"
 }
 
+# first_line <command>...: the first line of the command's output. The whole
+# output is read first, so the command never writes to a closed pipe (which
+# would fail the script under pipefail).
+first_line() {
+  local out
+  out="$("$@")"
+  echo "${out%%$'\n'*}"
+}
+
 # yes_no <text> <word>: YES if <word> occurs in <text>, else NO.
 yes_no() {
   if grep -qw -- "$2" <<<"$1"; then echo YES; else echo NO; fi
@@ -102,8 +111,8 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   build-essential bison flex texinfo help2man gawk libtool-bin automake \
   libncurses-dev unzip rsync gperf python3 xz-utils bzip2 patch wget file \
   gcc-14 g++-14
-echo "default compiler: $(gcc --version | head -n1)"
-echo "build compiler:   $(gcc-14 --version | head -n1)"
+echo "default compiler: $(first_line gcc --version)"
+echo "build compiler:   $(first_line gcc-14 --version)"
 echo "::endgroup::"
 
 echo "::group::Fetch crosstool-NG ($CTNG_TAG)"
@@ -132,7 +141,7 @@ echo "::group::Bootstrap and build crosstool-NG"
 ./bootstrap
 ./configure --enable-local
 make
-ctng_banner="$(./ct-ng version | head -n1)"
+ctng_banner="$(first_line ./ct-ng version)"
 echo "$ctng_banner"
 [ "$ctng_banner" = "This is crosstool-NG version $CTNG_VERSION" ] ||
   die "unexpected crosstool-NG version string: $ctng_banner"
@@ -217,9 +226,10 @@ READELF="$TC/bin/$TARGET-readelf"
 echo "::group::Sanity check: compiler"
 "$GCC" --version
 "$GCC" -v 2>&1 | grep -E '^(Target|Configured with|gcc version)' || true
-gcc_line="$("$GCC" --version | head -n1)"
+gcc_line="$(first_line "$GCC" --version)"
 gcc_version="$("$GCC" -dumpfullversion)"
-march="$("$GCC" -Q --help=target | awk '$1 ~ /^-march=/ {print $2; exit}')"
+target_help="$("$GCC" -Q --help=target)"
+march="$(awk '$1 ~ /^-march=/ {print $2; exit}' <<<"$target_help")"
 echo "default -march: $march"
 echo "::endgroup::"
 
@@ -231,15 +241,15 @@ file "$tmpd/a.out"
 echo "--- readelf -n a.out"
 notes="$("$READELF" -n "$tmpd/a.out")"
 echo "$notes"
-abi_tag="$(sed -n 's/^ *OS: Linux, ABI: //p' <<<"$notes" | head -n1)"
+abi_tag="$(sed -n '/^ *OS: Linux, ABI: /{s///p;q}' <<<"$notes")"
 isa_used="$(sed -n 's/^.*x86 ISA used: //p' <<<"$notes" | paste -sd';' -)"
 feature_used="$(sed -n 's/^.*x86 feature used: //p' <<<"$notes" | paste -sd';' -)"
 echo "--- objdump -d a.out | grep -A25 register_tm_clones"
-"$OBJDUMP" -d "$tmpd/a.out" | grep -A25 register_tm_clones || true
+disasm="$("$OBJDUMP" -d "$tmpd/a.out")"
+grep -A25 register_tm_clones <<<"$disasm" || true
 # The grep above also matches deregister_tm_clones, so decide on the body of
 # register_tm_clones alone.
-body="$("$OBJDUMP" -d "$tmpd/a.out" |
-  awk '/^[0-9a-f]+ <register_tm_clones>:$/{f=1} f&&/^$/{exit} f')"
+body="$(awk '/^[0-9a-f]+ <register_tm_clones>:$/{f=1} f&&/^$/{exit} f' <<<"$disasm")"
 rm -rf "$tmpd"
 [ -n "$body" ] || die "register_tm_clones not found in the test program"
 if grep -Eq '[[:space:]]idiv[bwlq]?([[:space:]]|$)' <<<"$body"; then
