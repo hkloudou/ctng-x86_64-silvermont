@@ -17,10 +17,14 @@ as a workflow artifact.
 | Arch tune | `-march=silvermont` (`CT_ARCH_ARCH="silvermont"`) |
 
 The config overrides applied on top of the `x86_64-unknown-linux-gnu` sample are
-listed in [`ctng.config.fragment`](ctng.config.fragment). Because gcc 14.3.0 is
-not in ct-ng 1.27.0's built-in list, it is selected as a custom version
-(`CT_GCC_CUSTOM=y` + `CT_GCC_CUSTOM_VERSION="14.3.0"`), which requires
-`CT_EXPERIMENTAL=y`.
+listed in [`ctng.config.fragment`](ctng.config.fragment). gcc 14.3.0 is not in
+ct-ng 1.27.0's built-in list (its default is 14.2.0), and 1.27.0 has no
+"custom gcc version" string symbol: released versions are enumerated from the
+`packages/gcc/<ver>/` directories when `./bootstrap` runs. The build script
+therefore adds a `packages/gcc/14.3.0/` entry (cloned from the 14.2.0 entry,
+with its digest file removed so the real 14.3.0 release tarball downloads)
+before bootstrap, which exposes the choice symbol `CT_GCC_V_14_3_0`; selecting
+it sets `CT_GCC_VERSION="14.3.0"`.
 
 ## How it works
 
