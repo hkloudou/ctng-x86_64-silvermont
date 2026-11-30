@@ -9,10 +9,12 @@
 #   arch tuned for silvermont
 #
 # ct-ng 1.27.0 has no "custom gcc version" string symbol. Released versions are
-# enumerated from the packages/gcc/<ver>/ directories at bootstrap time. To get
-# an official 14.3.0 release we add a packages/gcc/14.3.0/ entry (cloned from the
-# 14.2.0 entry, with its digest file removed so the 14.3.0 tarball downloads and
-# is accepted) BEFORE ./bootstrap, then select the generated version symbol.
+# enumerated from the packages/gcc/<ver>/ directories at bootstrap time, and the
+# Kconfig selector collapses to the gcc *major series* (e.g. "14"), so only one
+# 14.x version can exist at a time. To get an official 14.3.0 release we RETARGET
+# the bundled 14.2.0 package to 14.3.0 (move the directory, drop its digest file
+# so the 14.3.0 tarball downloads and is accepted) BEFORE ./bootstrap, then
+# select the generated version symbol.
 #
 # Must NOT run as root (crosstool-NG refuses). Only apt-get uses sudo.
 
@@ -53,20 +55,25 @@ cd crosstool-ng
 CTNG="$BUILD_DIR/crosstool-ng"
 echo "::endgroup::"
 
-echo "::group::Register gcc $GCC_VERSION as a package"
+echo "::group::Retarget bundled gcc package to $GCC_VERSION"
 if [ ! -d "packages/gcc/$GCC_BASE_VERSION" ]; then
   echo "ERROR: expected base package packages/gcc/$GCC_BASE_VERSION not found." >&2
   ls packages/gcc >&2
   exit 1
 fi
-cp -a "packages/gcc/$GCC_BASE_VERSION" "packages/gcc/$GCC_VERSION"
+# Replace the 14.2.0 package so the gcc "14" series maps to 14.3.0 (the selector
+# is per major series; two 14.x entries would conflict at bootstrap).
+rm -rf "packages/gcc/$GCC_VERSION"
+mv "packages/gcc/$GCC_BASE_VERSION" "packages/gcc/$GCC_VERSION"
 # Drop the digest file: 14.3.0 has different checksums than 14.2.0. ct-ng treats
 # a missing digest as "not verifying" (a warning) rather than an error.
 rm -f "packages/gcc/$GCC_VERSION/chksum"
 # version.desc carries no 'experimental=' / 'obsolete=' markers (empty, like the
 # base), so 14.3.0 is offered as an ordinary released version.
 : > "packages/gcc/$GCC_VERSION/version.desc"
-echo "Created packages/gcc/$GCC_VERSION:"
+echo "packages/gcc now contains:"
+ls packages/gcc
+echo "packages/gcc/$GCC_VERSION:"
 ls "packages/gcc/$GCC_VERSION"
 echo "::endgroup::"
 
@@ -78,14 +85,15 @@ make
 echo "::endgroup::"
 
 echo "::group::Resolve the gcc $GCC_VERSION version symbol"
-# bootstrap generates config/gen/cc.in with, for each version:
+# bootstrap generates config/versions/gcc.in with, for the version:
 #   default "<ver>" if CT_GCC_V_<selector>
-GCC_SEL="$(grep -E "default \"$GCC_VERSION\" if " config/gen/cc.in \
+GEN_GCC=config/versions/gcc.in
+GCC_SEL="$(grep -E "default \"$GCC_VERSION\" if " "$GEN_GCC" \
   | grep -oE 'GCC_V_[A-Za-z0-9_]+' | head -n1 || true)"
 if [ -z "$GCC_SEL" ]; then
   echo "ERROR: could not find a version selector for gcc $GCC_VERSION." >&2
   echo "Generated gcc version lines:" >&2
-  grep -E 'GCC_V_[A-Za-z0-9_]+' config/gen/cc.in | head -40 >&2 || true
+  grep -E 'GCC_V_[A-Za-z0-9_]+' "$GEN_GCC" | head -40 >&2 || true
   exit 1
 fi
 GCC_SEL="CT_${GCC_SEL}"

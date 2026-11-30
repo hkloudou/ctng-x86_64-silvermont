@@ -5,11 +5,12 @@
 #
 # gcc 14.3.0 is NOT in ct-ng 1.27.0's built-in list (default is 14.2.0).
 # ct-ng 1.27.0 has no "custom gcc version" string symbol -- released versions
-# are enumerated from packages/gcc/<ver>/ at ./bootstrap time. So a
-# packages/gcc/14.3.0/ entry is added before bootstrap (see
-# scripts/build-toolchain.sh), which makes the choice symbol CT_GCC_V_14_3_0
-# available. Selecting it sets CT_GCC_VERSION="14.3.0".
-CT_GCC_V_14_3_0=y
+# are enumerated from packages/gcc/<ver>/ at ./bootstrap time, and the version
+# selector is per gcc major series (only one 14.x can exist). So the bundled
+# packages/gcc/14.2.0 is retargeted to 14.3.0 before bootstrap (see
+# scripts/build-toolchain.sh); the "14" series selector CT_GCC_V_14 then sets
+# CT_GCC_VERSION="14.3.0".
+CT_GCC_V_14=y
 
 # Tune the generated code for the Intel Silvermont microarchitecture.
 CT_ARCH_ARCH="silvermont"
