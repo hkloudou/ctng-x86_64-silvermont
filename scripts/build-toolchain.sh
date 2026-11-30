@@ -165,6 +165,50 @@ fi
 echo "Config verification OK: gcc=$got_gcc glibc=$GLIBC_VERSION binutils=$BINUTILS_VERSION arch=$ARCH_ARCH"
 echo "::endgroup::"
 
+echo "::group::Pre-seed source tarballs that fail mirror digest checks"
+# ct-ng looks in its local tarball dir (CT_LOCAL_TARBALLS_DIR, default \$HOME/src)
+# before downloading. A ct-ng mirror has been observed serving a gmp tarball
+# whose sha512 does not match ct-ng's recorded (official GNU) digest, which
+# aborts the build. Fetch gmp straight from ftp.gnu.org and verify it against
+# ct-ng's own expected digest, so the build uses a known-good local copy.
+seed_dir="$HOME/src"
+mkdir -p "$seed_dir"
+seed_gnu_pkg() {
+  # $1 = package name (also the packages/<pkg> dir and the gnu subdir)
+  local pkg="$1"
+  local ver exp file url got
+  ver="$(sed -n "s/^CT_${pkg^^}_VERSION=\"\\(.*\\)\"\$/\\1/p" "$cfg")"
+  if [ -z "$ver" ]; then
+    ver="$(grep -iE "^CT_[A-Z_]*${pkg}_VERSION=" "$cfg" \
+          | head -n1 | sed -n 's/^[^=]*="\(.*\)"$/\1/p')"
+  fi
+  [ -n "$ver" ] || { echo "skip $pkg: no version in .config"; return 0; }
+  file="${pkg}-${ver}.tar.xz"
+  exp="$(awk -v f="$file" '$1=="sha512" && $2==f {print $3}' \
+        "packages/${pkg}/${ver}/chksum" 2>/dev/null | head -n1)"
+  url="https://ftp.gnu.org/gnu/${pkg}/${file}"
+  echo "Seeding $file from $url"
+  if ! wget -q --tries=3 --timeout=60 -O "$seed_dir/$file" "$url"; then
+    echo "WARN: could not fetch $file; leaving it to ct-ng" >&2
+    rm -f "$seed_dir/$file"
+    return 0
+  fi
+  if [ -n "$exp" ]; then
+    got="$(sha512sum "$seed_dir/$file" | cut -d' ' -f1)"
+    if [ "$got" != "$exp" ]; then
+      echo "WARN: seeded $file sha512 mismatch (got $got expect $exp); dropping" >&2
+      rm -f "$seed_dir/$file"
+      return 0
+    fi
+    echo "Seeded $file verified against ct-ng digest."
+  else
+    echo "No recorded digest for $file; seeded unverified."
+  fi
+}
+seed_gnu_pkg gmp
+ls -l "$seed_dir" || true
+echo "::endgroup::"
+
 echo "::group::Build the toolchain (ct-ng build)"
 ./ct-ng build
 echo "::endgroup::"
