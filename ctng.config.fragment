@@ -23,6 +23,11 @@ CT_CC_LANG_CXX=y
 # checks of some bundled host libraries (gmp 6.3.0, for one).
 CT_BUILD_SUFFIX="-14"
 
+# Leave gprofng out of binutils. Its collector library in binutils 2.43.1 does
+# not compile against the glibc 2.43 headers of the build machine, and the
+# compiler, assembler and linker do not need it.
+CT_BINUTILS_EXTRA_CONFIG_ARRAY="--disable-gprofng"
+
 # Do not link the cross gdb against the build machine's libpython. The
 # toolchain is meant to be unpacked and run on other machines.
 # CT_GDB_CROSS_PYTHON is not set
